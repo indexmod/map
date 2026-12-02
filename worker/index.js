@@ -329,6 +329,8 @@ ${requestedArticleURL.toString()}
 const motionBounds = {
   minSize:28,
   maxSize:96,
+  unknownSizeMin:40,
+  unknownSizeMax:68,
   minSpeed:18,
   maxSpeed:144,
   oldestYear:1900,
@@ -442,7 +444,7 @@ function articleAgeRatio(d,analysis,now=Date.now()){
   }
 
   const year = articleSubjectYear(d,analysis);
-  if(!Number.isFinite(year)) return 0;
+  if(year === null) return null;
   const currentYear = new Date(now).getUTCFullYear();
   const range = Math.max(1,currentYear-motionBounds.oldestYear);
   return clamp((currentYear-year)/range,0,1);
@@ -457,7 +459,13 @@ function articleFreshnessRatio(updated,now=Date.now()){
 
 function motionSize(d,analysis){
   const age = articleAgeRatio(d,analysis);
-  return motionBounds.minSize + age*(motionBounds.maxSize-motionBounds.minSize);
+  if(age !== null) return motionBounds.minSize + age*(motionBounds.maxSize-motionBounds.minSize);
+
+  // Keep the size stable for a link while article dates are unavailable.
+  let linkHash = 0;
+  for(const char of d.link || "") linkHash = (Math.imul(linkHash,31)+char.codePointAt(0))>>>0;
+  const range = motionBounds.unknownSizeMax-motionBounds.unknownSizeMin+1;
+  return motionBounds.unknownSizeMin + linkHash%range;
 }
 
 function motionSpeed(d,analysis){

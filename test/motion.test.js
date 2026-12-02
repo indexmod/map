@@ -159,8 +159,9 @@ test('collision audio is opt-in and plays different notes with a swept filter', 
   }
   const c = client(1000, AudioContext);
   c.run(`
-    nodes.push(createNode({id:'a', link:'https://indexmod.press/a', nx:.5, ny:.5, vx:100, vy:0}));
-    nodes.push(createNode({id:'b', link:'https://indexmod.press/b', nx:.7, ny:.5, vx:-100, vy:0}));
+    const created = new Date().toISOString();
+    nodes.push(createNode({id:'a', link:'https://indexmod.press/a', created, nx:.5, ny:.5, vx:100, vy:0}));
+    nodes.push(createNode({id:'b', link:'https://indexmod.press/b', created, nx:.7, ny:.5, vx:-100, vy:0}));
     globalThis.hitEdge = (x,y,vx,vy) => {
       Object.assign(nodes[0].body,{x,y,vx,vy});
       nodes[0].step(0.02);
@@ -215,6 +216,11 @@ test('circle size follows article age and speed follows update freshness', () =>
   assert.ok(metrics.oldSize > metrics.newSize, 'older articles should have larger circles');
   assert.ok(metrics.freshSpeed > metrics.unupdatedSpeed, 'recently updated articles should move faster');
   assert.equal(Math.round(metrics.unupdatedSpeed), 18, 'articles without an update should use the minimum speed');
+  const firstSize = c.run('motionSize({link:"https://indexmod.press/a"})');
+  const secondSize = c.run('motionSize({link:"https://indexmod.press/b"})');
+  assert.ok(firstSize >= 40 && firstSize <= 68 && secondSize >= 40 && secondSize <= 68);
+  assert.notEqual(firstSize, secondSize, 'articles without dates can still differ in size');
+  assert.equal(firstSize, c.run('motionSize({link:"https://indexmod.press/a"})'));
 });
 
 test('the served client has no logo, orbit or visible label layer', () => {
