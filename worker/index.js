@@ -170,6 +170,27 @@ body{
   touch-action:none;
 }
 
+#sound-toggle{
+  position:fixed;
+  top:calc(env(safe-area-inset-top) + 10px);
+  right:calc(env(safe-area-inset-right) + 10px);
+  z-index:1;
+  min-height:44px;
+  padding:0 12px;
+  border:1px solid #000;
+  border-radius:0;
+  background:#fff;
+  color:#000;
+  font:inherit;
+  font-size:12px;
+  cursor:pointer;
+}
+
+#sound-toggle[aria-pressed="true"]{
+  background:#000;
+  color:#fff;
+}
+
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 .node.pending .dot::before{opacity:.5}
@@ -189,8 +210,8 @@ body{
   position:absolute;
   left:0;
   top:0;
-  width:var(--hit-size);
-  height:var(--hit-size);
+  width:max(var(--hit-size),var(--dot-size));
+  height:max(var(--hit-size),var(--dot-size));
   border-radius:50%;
   cursor:grab;
   touch-action:none;
@@ -210,7 +231,20 @@ body{
   background:currentColor;
   transform:translate(-50%,-50%);
   pointer-events:none;
-  transition:width 700ms ease,height 700ms ease;
+  transition:width 700ms ease,height 700ms ease,transform 460ms ease-out,background-color 300ms ease;
+}
+
+.dot.collision-flash::before{
+  transform:translate(-50%,-50%) scale(var(--impact-scale));
+  transition-duration:700ms,700ms,90ms,90ms;
+}
+
+@media (prefers-reduced-motion:reduce){
+  .dot.collision-flash::before{transform:translate(-50%,-50%)}
+}
+
+.node.collision-visible{
+  z-index:1;
 }
 
 .node.dragging{
@@ -236,7 +270,8 @@ body{
   display:block;
   opacity:0;
   visibility:hidden;
-  max-width:min(70vw,420px);
+  width:max-content;
+  max-width:min(420px,calc(50vw - var(--dot-size)/2 - 18px));
   padding:4px 7px;
   color:#000;
   background:#fff;
@@ -252,9 +287,15 @@ body{
   transition:opacity 320ms ease,visibility 0s linear 320ms;
 }
 
+.dot.label-left::after{
+  left:auto;
+  right:calc(50% + var(--dot-size)/2 + 10px);
+}
+
 .dot:hover::after,.dot:focus-visible::after,.dot.collision-visible::after{
   opacity:1;
   visibility:visible;
+  pointer-events:auto;
   transition-delay:0s;
 }
 .dot:hover,.dot:focus-visible{z-index:20}
@@ -270,6 +311,7 @@ body{
 
 <body tabindex="0">
 <div id="workspace"></div>
+<button id="sound-toggle" type="button" aria-pressed="false" aria-label="Collision sound" hidden>Sound off</button>
 <output id="analysis-status" class="sr-only" aria-live="polite"></output>
 
 <script>
@@ -285,10 +327,10 @@ ${extractPastedArticleLinks.toString()}
 ${requestedArticleURL.toString()}
 
 const motionBounds = {
-  minSize:20,
-  maxSize:68,
+  minSize:28,
+  maxSize:96,
   minSpeed:18,
-  maxSpeed:120,
+  maxSpeed:144,
   oldestYear:1900,
   ageWindowDays:3650,
   freshnessWindowDays:180
@@ -432,6 +474,83 @@ function nextCollisionColor(){
   return color;
 }
 
+const edgeNotes = {left:60,right:64,top:67,bottom:57};
+const circleNotes = [69,67,64,62,60];
+const soundToggle = document.getElementById("sound-toggle");
+const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+let audioContext;
+let soundOutput;
+let soundEnabled = false;
+let activeVoices = 0;
+
+function setSoundEnabled(enabled){
+  soundEnabled = enabled;
+  soundToggle.setAttribute("aria-pressed",String(enabled));
+  soundToggle.textContent = enabled ? "Sound on" : "Sound off";
+  if(soundOutput){
+    soundOutput.gain.setTargetAtTime(enabled ? 0.32 : 0,audioContext.currentTime,0.015);
+  }
+}
+
+if(AudioContextClass){
+  soundToggle.hidden = false;
+  soundToggle.addEventListener("click",async()=>{
+    if(soundEnabled){
+      setSoundEnabled(false);
+      return;
+    }
+    try{
+      if(!audioContext){
+        audioContext = new AudioContextClass();
+        soundOutput = audioContext.createGain();
+        soundOutput.gain.value = 0;
+        soundOutput.connect(audioContext.destination);
+      }
+      setSoundEnabled(true);
+      await audioContext.resume();
+    }catch{
+      setSoundEnabled(false);
+    }
+  });
+}
+
+function playImpactNote(note,force){
+  if(!soundEnabled || audioContext.state!=="running" || activeVoices>=4) return;
+  const now = audioContext.currentTime;
+  const frequency = 440*Math.pow(2,(note-69)/12);
+  const strength = clamp(force/240,0,1);
+  const duration = 0.38 + strength*0.12;
+  const oscillator = audioContext.createOscillator();
+  const filter = audioContext.createBiquadFilter();
+  const level = audioContext.createGain();
+
+  oscillator.type = "sawtooth";
+  oscillator.frequency.setValueAtTime(frequency*0.94,now);
+  oscillator.frequency.exponentialRampToValueAtTime(frequency,now+0.07);
+  oscillator.frequency.exponentialRampToValueAtTime(frequency*0.96,now+duration);
+  filter.type = "bandpass";
+  filter.Q.value = 1.6;
+  filter.frequency.setValueAtTime(frequency*1.7,now);
+  filter.frequency.exponentialRampToValueAtTime(frequency*4.2,now+0.10);
+  filter.frequency.exponentialRampToValueAtTime(frequency*1.15,now+duration);
+  level.gain.setValueAtTime(0.0001,now);
+  level.gain.exponentialRampToValueAtTime(0.09+strength*0.10,now+0.03);
+  level.gain.exponentialRampToValueAtTime(0.0001,now+duration);
+
+  oscillator.connect(filter);
+  filter.connect(level);
+  level.connect(soundOutput);
+  activeVoices++;
+  oscillator.onended = ()=>{
+    oscillator.disconnect();
+    filter.disconnect();
+    level.disconnect();
+    activeVoices--;
+  };
+  oscillator.start(now);
+  oscillator.stop(now+duration);
+}
+
 // =====================
 // PASTE
 // =====================
@@ -489,6 +608,7 @@ function createNode(d){
 
   const dot = document.createElement("a");
   dot.className = "dot";
+  dot.style.color = "#000";
   dot.href = d.link;
   dot.target = "_blank";
   dot.rel = "noopener noreferrer";
@@ -504,15 +624,13 @@ function createNode(d){
   const position = normalizedPosition(d);
   let analysis = d.analysis || null;
   let status = d.status || (analysis ? "ready" : "pending");
-  let dotSize = motionSize(d,analysis);
   const hasInitialVelocity = Number.isFinite(d.vx) || Number.isFinite(d.vy);
   const body = {
     x:position.x*innerWidth,
     y:position.y*innerHeight,
     vx:Number.isFinite(d.vx) ? d.vx : 0,
     vy:Number.isFinite(d.vy) ? d.vy : 0,
-    radius:0,
-    hitRadius:0
+    radius:0
   };
   if(!body.vx && !body.vy){
     const angle = Math.random()*Math.PI*2;
@@ -527,15 +645,8 @@ function createNode(d){
   let offsetY = 0;
   let previousDrag = null;
   let suppressClick = false;
-  let currentColor = "#000";
   let colorTimer = 0;
   let collisionLabelTimer = 0;
-
-  function updateMetrics(){
-    const {hitSize} = dotMetrics();
-    body.radius = dotSize/2;
-    body.hitRadius = hitSize/2;
-  }
 
   function setVelocityMagnitude(speed){
     const currentSpeed = Math.hypot(body.vx,body.vy);
@@ -545,46 +656,59 @@ function createNode(d){
   }
 
   function applyMotionProfile(adjustVelocity){
-    dotSize = motionSize(d,analysis);
-    if(typeof dot.style.setProperty === "function") dot.style.setProperty("--dot-size",dotSize+"px");
-    else dot.style["--dot-size"] = dotSize+"px";
+    const dotSize = motionSize(d,analysis);
+    body.radius = dotSize/2;
+    dot.style.setProperty("--dot-size",dotSize+"px");
     if(adjustVelocity) setVelocityMagnitude(motionSpeed(d,analysis));
-    updateMetrics();
   }
 
-  function keepInside(){
-    updateMetrics();
-    const margin = 2;
-    const minX = body.radius+margin;
-    const maxX = Math.max(minX,innerWidth-body.radius-margin);
-    const minY = body.radius+margin;
-    const maxY = Math.max(minY,innerHeight-body.radius-margin);
-    if(body.x<minX){ body.x=minX; if(body.vx<0) body.vx=Math.abs(body.vx); }
-    if(body.x>maxX){ body.x=maxX; if(body.vx>0) body.vx=-Math.abs(body.vx); }
-    if(body.y<minY){ body.y=minY; if(body.vy<0) body.vy=Math.abs(body.vy); }
-    if(body.y>maxY){ body.y=maxY; if(body.vy>0) body.vy=-Math.abs(body.vy); }
+  function keepInside(reportImpact){
+    const minX = Math.min(body.radius+2,innerWidth/2);
+    const maxX = innerWidth-minX;
+    const minY = Math.min(body.radius+2,innerHeight/2);
+    const maxY = innerHeight-minY;
+    let horizontal = null;
+    let vertical = null;
+
+    if(body.x<=minX && body.vx<0) horizontal = "left";
+    if(body.x>=maxX && body.vx>0) horizontal = "right";
+    if(body.y<=minY && body.vy<0) vertical = "top";
+    if(body.y>=maxY && body.vy>0) vertical = "bottom";
+    body.x = clamp(body.x,minX,maxX);
+    body.y = clamp(body.y,minY,maxY);
+    if(horizontal) body.vx = -body.vx;
+    if(vertical) body.vy = -body.vy;
+
+    if(reportImpact && (horizontal || vertical)){
+      const xForce = horizontal ? Math.abs(body.vx) : 0;
+      const yForce = vertical ? Math.abs(body.vy) : 0;
+      const edge = xForce>=yForce ? horizontal : vertical;
+      const force = Math.max(xForce,yForce);
+      showImpact(nextCollisionColor(),force);
+      playImpactNote(edgeNotes[edge],force);
+    }
   }
 
-  function render(){
-    keepInside();
+  function render(reportImpact=false){
+    keepInside(reportImpact && !drag);
     position.x = clamp(body.x/innerWidth,0.015,0.985);
     position.y = clamp(body.y/innerHeight,0.025,0.975);
     el.style.left = body.x+"px";
     el.style.top = body.y+"px";
-    dot.style.color = currentColor;
+    dot.classList.toggle("label-left",body.x>innerWidth/2);
   }
 
-  function flashCollision(color){
-    currentColor = color;
-    dot.style.color = currentColor;
+  function showImpact(color,force){
+    const scale = 1.15 + 0.16*clamp(force/240,0,1);
+    dot.style.setProperty("--impact-scale",String(scale));
+    dot.style.color = color;
+    dot.classList.add("collision-flash");
     clearTimeout(colorTimer);
     colorTimer = setTimeout(()=>{
-      currentColor = "#000";
-      dot.style.color = currentColor;
-    },220);
-  }
+      dot.style.color = "#000";
+      dot.classList.remove("collision-flash");
+    },560);
 
-  function showCollisionLabel(){
     el.classList.add("collision-visible");
     dot.classList.add("collision-visible");
     clearTimeout(collisionLabelTimer);
@@ -597,8 +721,9 @@ function createNode(d){
   function moveTo(clientX,clientY,offsetX,offsetY){
     const now = performance.now();
     const previous = previousDrag || {x:body.x,y:body.y,time:now};
-    body.x = clamp(clientX-offsetX,body.radius+2,Math.max(body.radius+2,innerWidth-body.radius-2));
-    body.y = clamp(clientY-offsetY,body.radius+2,Math.max(body.radius+2,innerHeight-body.radius-2));
+    body.x = clientX-offsetX;
+    body.y = clientY-offsetY;
+    keepInside(false);
     const seconds = Math.max((now-previous.time)/1000,0.001);
     body.vx = clamp((body.x-previous.x)/seconds,-220,220);
     body.vy = clamp((body.y-previous.y)/seconds,-220,220);
@@ -611,7 +736,7 @@ function createNode(d){
     if(drag) return;
     body.x += body.vx*seconds;
     body.y += body.vy*seconds;
-    keepInside();
+    keepInside(true);
   }
 
   function setStatus(value){
@@ -671,8 +796,7 @@ function createNode(d){
     position,
     body,
     step,
-    flashCollision,
-    showCollisionLabel,
+    showImpact,
     setTitle:value=>{d.title=value;dot.title=value;dot.dataset.label=value;dot.setAttribute("aria-label",value);},
     setAnalysis:value=>{ analysis = value; applyMotionProfile(true); render(); },
     setStatus,
@@ -689,16 +813,8 @@ function createNode(d){
   };
 }
 
-function dotMetrics(){
-  const style = getComputedStyle(document.documentElement);
-  return {
-    size:parseFloat(style.getPropertyValue("--dot-size")),
-    hitSize:parseFloat(style.getPropertyValue("--hit-size"))
-  };
-}
-
 function cursorPosition(){
-  const margin = dotMetrics().hitSize/2+12;
+  const margin = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hit-size"))/2+12;
   return {
     nx:clamp(lastPointer.x,margin,innerWidth-margin)/innerWidth,
     ny:clamp(lastPointer.y,margin,innerHeight-margin)/innerHeight
@@ -736,10 +852,12 @@ function resolveCircleCollision(first,second){
     b.vx -= relativeVelocity*nx;
     b.vy -= relativeVelocity*ny;
     const color = nextCollisionColor();
-    first.flashCollision(color);
-    second.flashCollision(color);
-    first.showCollisionLabel();
-    second.showCollisionLabel();
+    const force = -relativeVelocity;
+    first.showImpact(color,force);
+    second.showImpact(color,force);
+    const meanSize = a.radius+b.radius;
+    const sizeRatio = clamp((meanSize-motionBounds.minSize)/(motionBounds.maxSize-motionBounds.minSize),0,1);
+    playImpactNote(circleNotes[Math.round(sizeRatio*(circleNotes.length-1))],force);
   }
 }
 
@@ -754,7 +872,7 @@ function physicsFrame(now){
       resolveCircleCollision(nodes[first],nodes[second]);
     }
   }
-  for(const node of nodes) node.render();
+  for(const node of nodes) node.render(true);
   requestAnimationFrame(physicsFrame);
 }
 

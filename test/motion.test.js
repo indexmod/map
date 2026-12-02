@@ -5,20 +5,22 @@ import vm from 'node:vm';
 import { extractPastedArticleLinks, requestedArticleURL } from '../src/article.js';
 
 const worker = await readFile(new URL('../worker/index.js', import.meta.url), 'utf8');
-const script = worker.slice(worker.lastIndexOf('<script>') + 8, worker.lastIndexOf('</script>'))
+const html = process.env.MAP_CLIENT_HTML_PATH ? await readFile(process.env.MAP_CLIENT_HTML_PATH, 'utf8') : worker;
+const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'))
   .replace('${MAX_CARDS}', '10')
   .replace('${extractPastedArticleLinks.toString()}', extractPastedArticleLinks.toString())
   .replace('${requestedArticleURL.toString()}', requestedArticleURL.toString());
 
-function client(width) {
+function client(width, AudioContext) {
   class Element {
-    style = {};
+    style = { setProperty(key, value) { this[key] = value; } };
     children = [];
     textContent = '';
     className = '';
     events = {};
     href = '';
     dataset = {};
+    attributes = {};
     offsetWidth = 120;
     offsetHeight = 44;
     classList = {
@@ -28,7 +30,7 @@ function client(width) {
     };
     appendChild(child) { this.children.push(child); child.parent = this; }
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes[name] = value; }
     addEventListener(name, fn) { this.events[name] = fn; }
     focus() {}
     setPointerCapture() {}
@@ -38,6 +40,7 @@ function client(width) {
 
   const ws = new Element();
   const status = new Element();
+  const soundToggle = new Element();
   const frames = new Map();
   const timers = new Map();
   let nextFrame = 1;
@@ -55,11 +58,11 @@ function client(width) {
     document: {
       documentElement: new Element(),
       body: new Element(),
-      getElementById: id => id === 'workspace' ? ws : status,
+      getElementById: id => ({ workspace: ws, 'sound-toggle': soundToggle, 'analysis-status': status })[id],
       createElement: () => new Element(),
       addEventListener() {}
     },
-    window: { addEventListener() {} },
+    window: { AudioContext, addEventListener() {} },
     getComputedStyle: () => ({ getPropertyValue: key => ({ '--dot-size': width < 600 ? '48' : '40', '--hit-size': '64' })[key] }),
     requestAnimationFrame: fn => { const id = nextFrame++; frames.set(id, fn); return id; },
     cancelAnimationFrame: id => frames.delete(id),
@@ -72,6 +75,7 @@ function client(width) {
   return {
     context,
     ws,
+    soundToggle,
     run: code => vm.runInContext(code, context),
     frame: time => {
       now = time;
@@ -117,6 +121,76 @@ test('flat circles move smoothly, collide elastically and bounce from the viewpo
   for (let time = 816; time <= 2400; time += 16) c.frame(time);
   assert.ok(c.run('globalThis.edge.body.x') <= 980.1);
   assert.ok(c.run('globalThis.edge.body.vx') < 0, 'circle should reverse velocity at the right edge');
+  const dot = c.run('globalThis.edge.el.children[0]');
+  assert.notEqual(dot.style.color, '#000');
+  assert.ok(Number(dot.style['--impact-scale']) > 1);
+  assert.match(dot.className, /collision-flash/);
+  assert.match(dot.className, /collision-visible/);
+  assert.match(dot.className, /label-left/);
+  assert.equal(dot.href, 'https://indexmod.press/edge');
+  c.flushTimers();
+  assert.equal(dot.style.color, '#000');
+  assert.doesNotMatch(dot.className, /collision-visible|collision-flash/);
+});
+
+test('collision audio is opt-in and plays different notes with a swept filter', async () => {
+  const oscillatorRamps = [];
+  const filterRamps = [];
+  const volumes = [];
+  const nodes = [];
+  const audioParam = ramps => ({
+    setValueAtTime() {},
+    setTargetAtTime: value => ramps.push(value),
+    exponentialRampToValueAtTime: value => ramps.push(value)
+  });
+  const audioNode = { connect() {}, disconnect() {} };
+  class AudioContext {
+    state = 'suspended';
+    currentTime = 0;
+    destination = {};
+    async resume() { this.state = 'running'; }
+    createGain() { return { ...audioNode, gain: audioParam(volumes) }; }
+    createBiquadFilter() { return { ...audioNode, frequency: audioParam(filterRamps), Q: {} }; }
+    createOscillator() {
+      const node = { ...audioNode, frequency: audioParam(oscillatorRamps), start() {}, stop() {} };
+      nodes.push(node);
+      return node;
+    }
+  }
+  const c = client(1000, AudioContext);
+  c.run(`
+    nodes.push(createNode({id:'a', link:'https://indexmod.press/a', nx:.5, ny:.5, vx:100, vy:0}));
+    nodes.push(createNode({id:'b', link:'https://indexmod.press/b', nx:.7, ny:.5, vx:-100, vy:0}));
+    globalThis.hitEdge = (x,y,vx,vy) => {
+      Object.assign(nodes[0].body,{x,y,vx,vy});
+      nodes[0].step(0.02);
+    };
+  `);
+
+  c.run('hitEdge(17,17,-100,-90)');
+  assert.equal(nodes.length, 0);
+  await c.soundToggle.events.click();
+  assert.equal(c.soundToggle.attributes['aria-pressed'], 'true');
+
+  c.run('hitEdge(17,17,-100,-90)');
+  assert.equal(nodes.length, 1, 'a corner plays a single note');
+  assert.ok(c.run('nodes[0].body.vx > 0 && nodes[0].body.vy > 0'));
+  c.run('hitEdge(983,400,100,0)');
+  c.run(`
+    Object.assign(nodes[0].body,{x:490,y:400,vx:100,vy:0});
+    Object.assign(nodes[1].body,{x:510,y:400,vx:-100,vy:0});
+    resolveCircleCollision(nodes[0],nodes[1]);
+  `);
+  assert.equal(nodes.length, 3);
+  assert.ok(oscillatorRamps[0] < oscillatorRamps[2] && oscillatorRamps[2] < oscillatorRamps[4]);
+  assert.ok(filterRamps[0] > filterRamps[1], 'the filter should sweep up and then fall');
+  assert.equal(nodes[0].type, 'sawtooth');
+
+  await c.soundToggle.events.click();
+  assert.equal(c.soundToggle.attributes['aria-pressed'], 'false');
+  assert.equal(volumes.at(-1), 0);
+  c.run('hitEdge(17,400,-100,0)');
+  assert.equal(nodes.length, 3);
 });
 
 test('circle size follows article age and speed follows update freshness', () => {
