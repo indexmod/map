@@ -231,3 +231,32 @@ test('the served client has no logo, orbit or visible label layer', () => {
   assert.match(worker, /function motionSize/);
   assert.match(worker, /function motionSpeed/);
 });
+
+test('the nine newest circles are ranked on load and renumbered when a link is added', async () => {
+  const c = client(1000);
+  await c.run(`
+    globalThis.fetch = async (path) => ({
+      ok:true,
+      json:async () => path === '/api/load' ? {
+        generation:2,
+        cards:Array.from({length:10},(_,i)=>({
+          id:'old-'+i,title:'Article '+i,link:'https://indexmod.press/old-'+i,
+          status:'ready',nx:.5,ny:.5
+        }))
+      } : path.startsWith('/api/title') ? {title:'New article'} : {status:'analyzed'}
+    });
+    load();
+  `);
+  const ranks = () => c.run("nodes.map(n=>n.el.children[0].children[0].textContent).join(',')");
+  assert.equal(ranks(), ',9,8,7,6,5,4,3,2,1');
+  await c.run("addArticle('https://indexmod.press/new-article',{nx:.5,ny:.5})");
+  assert.equal(c.run('nodes.length'), 10);
+  assert.equal(c.run('nodes[0].id'), 'old-1');
+  assert.equal(ranks(), ',9,8,7,6,5,4,3,2,1');
+  assert.equal(c.run('nodes[9].el.children[0].attributes["aria-label"]'), '1. New article');
+  assert.equal(c.run('nodes[8].el.children[0].attributes["aria-label"]'), '2. Article 9');
+  assert.equal(c.run('nodes[0].el.children[0].attributes["aria-label"]'), 'Article 1');
+  await c.run("addArticle('https://indexmod.press/old-9',{nx:.5,ny:.5})");
+  assert.equal(c.run('nodes[9].get().link'), 'https://indexmod.press/new-article');
+  assert.equal(ranks(), ',9,8,7,6,5,4,3,2,1');
+});

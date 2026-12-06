@@ -234,6 +234,19 @@ body{
   transition:width 700ms ease,height 700ms ease,transform 460ms ease-out,background-color 300ms ease;
 }
 
+.dot-rank{
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  color:#fff;
+  font-size:clamp(12px,calc(var(--dot-size) * .32),24px);
+  font-weight:700;
+  line-height:1;
+  text-shadow:0 0 2px #000,0 1px 2px #000;
+  pointer-events:none;
+}
+
 .dot.collision-flash::before{
   transform:translate(-50%,-50%) scale(var(--impact-scale));
   transition-duration:700ms,700ms,90ms,90ms;
@@ -562,6 +575,14 @@ function playImpactNote(note,force){
 // =====================
 // PASTE
 // =====================
+function updateRecencyRanks(){
+  // State is stored oldest first; rank only the nine newest entries.
+  nodes.forEach((node,index)=>{
+    const rank = nodes.length-index;
+    node.setRank(rank<=9 ? rank : null);
+  });
+}
+
 async function addArticle(articleURL,insertionPosition){
   if(nodes.some(node=>node.get().link===articleURL)) return;
   try{
@@ -572,6 +593,7 @@ async function addArticle(articleURL,insertionPosition){
     ws.appendChild(node.el);
     nodes.push(node);
     while(nodes.length>maxCards) nodes.shift().el.remove();
+    updateRecencyRanks();
     updatePulse();
     const initialSave = save();
     const titleRequest = fetch("/api/title?url="+encodeURIComponent(articleURL))
@@ -622,7 +644,16 @@ function createNode(d){
   dot.rel = "noopener noreferrer";
   dot.title = d.title || d.link;
   dot.dataset.label = d.title || d.link;
-  dot.setAttribute("aria-label",d.title || d.link);
+  const rankLabel = document.createElement("span");
+  rankLabel.className = "dot-rank";
+  rankLabel.setAttribute("aria-hidden","true");
+  dot.appendChild(rankLabel);
+  function updateLinkLabel(){
+    const title = d.title || d.link;
+    const rank = rankLabel.textContent;
+    dot.setAttribute("aria-label",rank ? rank+". "+title : title);
+  }
+  updateLinkLabel();
   dot.addEventListener("click",()=>trackMapEvent("map_article_opened",{
     article_url:d.link,
     article_title:d.title
@@ -805,7 +836,8 @@ function createNode(d){
     body,
     step,
     showImpact,
-    setTitle:value=>{d.title=value;dot.title=value;dot.dataset.label=value;dot.setAttribute("aria-label",value);},
+    setTitle:value=>{d.title=value;dot.title=value;dot.dataset.label=value;updateLinkLabel();},
+    setRank:value=>{rankLabel.textContent=value===null ? "" : String(value);updateLinkLabel();},
     setAnalysis:value=>{ analysis = value; applyMotionProfile(true); render(); },
     setStatus,
     render,
@@ -917,6 +949,7 @@ async function load(){
     nodes.push(n);
   }
   while (nodes.length > maxCards) nodes.shift().el.remove();
+  updateRecencyRanks();
   if ((d.cards||[]).length > maxCards) await save();
 }
 
