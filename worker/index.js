@@ -175,21 +175,25 @@ body{
   top:calc(env(safe-area-inset-top) + 10px);
   right:calc(env(safe-area-inset-right) + 10px);
   z-index:1;
-  min-height:44px;
-  padding:0 12px;
-  border:1px solid #000;
-  border-radius:0;
-  background:#fff;
-  color:#000;
-  font:inherit;
-  font-size:12px;
+  width:44px;
+  height:44px;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:radial-gradient(circle at 32% 25%, #f8f8f8 0%, #d2d2d2 24%, #999 60%, #686868 100%);
+  box-shadow:inset -4px -6px 10px #0003, 0 3px 7px #0003;
+  animation:orb-breathe 3s ease-in-out infinite;
   cursor:pointer;
 }
 
 #sound-toggle[aria-pressed="true"]{
-  background:#000;
-  color:#fff;
+  box-shadow:inset -4px -6px 10px #0004, 0 0 0 3px #aaa4, 0 3px 8px #0003;
 }
+#radio-link{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:calc(env(safe-area-inset-right) + 64px);z-index:1;width:44px;height:44px;display:grid;place-items:center}
+#radio-link::before{content:"";width:18px;height:18px;border-radius:50%;background:#000}
+#radio-link:focus-visible,#sound-toggle:focus-visible{outline:2px solid #000;outline-offset:3px}
+@keyframes orb-breathe{50%{transform:scale(1.09)}}
+@media (prefers-reduced-motion:reduce){#sound-toggle{animation:none}}
 
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
@@ -324,7 +328,8 @@ body{
 
 <body tabindex="0">
 <div id="workspace"></div>
-<button id="sound-toggle" type="button" aria-pressed="false" aria-label="Collision sound" hidden>Sound off</button>
+<button id="sound-toggle" type="button" aria-pressed="false" aria-label="Enable collision sound" hidden></button>
+<a id="radio-link" href="https://onair.indexmod.press/" target="_blank" rel="noopener" aria-label="Open Indexmod on air"></a>
 <output id="analysis-status" class="sr-only" aria-live="polite"></output>
 
 <script>
@@ -507,7 +512,7 @@ let activeVoices = 0;
 function setSoundEnabled(enabled){
   soundEnabled = enabled;
   soundToggle.setAttribute("aria-pressed",String(enabled));
-  soundToggle.textContent = enabled ? "Sound on" : "Sound off";
+  soundToggle.setAttribute("aria-label", enabled ? "Disable collision sound" : "Enable collision sound");
   if(soundOutput){
     soundOutput.gain.setTargetAtTime(enabled ? 0.32 : 0,audioContext.currentTime,0.015);
   }
