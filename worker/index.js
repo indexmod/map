@@ -232,7 +232,8 @@ body{
   width:var(--dot-size);
   height:var(--dot-size);
   border-radius:50%;
-  background:currentColor;
+  background:radial-gradient(circle at 30% 24%, #ffffff70 0%, #ffffff22 22%, transparent 52%), currentColor;
+  box-shadow:inset -3px -5px 8px #0007, 0 2px 4px #0003;
   transform:translate(-50%,-50%);
   pointer-events:none;
   transition:width 700ms ease,height 700ms ease,transform 460ms ease-out,background-color 300ms ease;
