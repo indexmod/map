@@ -1,6 +1,6 @@
 import prompt from '../prompts/map-semantic.md';
 import { analyze, hash } from '../src/analyze.js';
-import { fetchArticle, extractPastedArticleLinks, requestedArticleURL } from '../src/article.js';
+import { canonicalURL, fetchArticle, extractPastedArticleLinks, requestedArticleURL } from '../src/article.js';
 import { huggingFace } from '../src/huggingface.js';
 import { cloudflareAI } from '../src/cloudflare.js';
 const MAP_GENERATION = 2;
@@ -77,6 +77,26 @@ export default {
     // =====================
     // LOAD
     // =====================
+    if (url.pathname === "/api/reading-picks") {
+      if (req.method !== "GET") return new Response("Use GET", {status:405,headers:{Allow:"GET"}});
+      const state = await env.MAP_DB.get("map_state","json");
+      const links = new Set();
+      if (state?.generation === MAP_GENERATION && Array.isArray(state.cards)) {
+        for (const card of state.cards.slice(-MAX_CARDS).reverse()) {
+          try {
+            const link = canonicalURL(card?.link);
+            if (/^\/(?:legal|free-subdomain|new|edit|admin|home|index)$|^\/_/i.test(new URL(link).pathname)) continue;
+            links.add(link);
+          } catch {}
+        }
+      }
+      return Response.json([...links], {headers:{
+        "Access-Control-Allow-Origin":"https://indexmod.press",
+        "Cache-Control":"public,max-age=60",
+        "X-Robots-Tag":"noindex"
+      }});
+    }
+
     if (url.pathname === "/api/load") {
       const raw = await env.MAP_DB.get("map_state");
       const state = raw ? JSON.parse(raw) : { cards: [] };

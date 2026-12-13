@@ -129,3 +129,21 @@ test('live map editor can analyze and cache a dated article while saved state st
     assert.deepEqual(JSON.parse(stored.get('map_state')).cards[0], { link: 'https://indexmod.press/example', nx: .2, ny: .3 });
   } finally { globalThis.fetch = original; }
 });
+
+
+test('reading picks are read-only, canonical and newest first', async () => {
+  const env = { MAP_DB: {
+    get: async()=>({generation:2,cards:[
+      {link:'https://indexmod.press/older',analysis:{private:'ignored'}},
+      {link:'https://evil.example/false'}, {link:'https://indexmod.press/new'},
+      {link:'https://indexmod.press/newer?track=1'}
+    ]}),
+    put: async()=>{throw Error('Homepage feed must not mutate Map')}
+  } };
+  const path='https://map.indexmod.press/api/reading-picks';
+  const response=await worker.fetch(new Request(path),env);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'),'https://indexmod.press');
+  assert.equal(response.headers.get('X-Robots-Tag'),'noindex');
+  assert.deepEqual(await response.json(),['https://indexmod.press/newer','https://indexmod.press/older']);
+  assert.equal((await worker.fetch(new Request(path,{method:'POST'}),env)).status,405);
+});
