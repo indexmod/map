@@ -127,7 +127,16 @@ test('flat circles move smoothly, collide elastically and bounce from the viewpo
   assert.match(dot.className, /collision-flash/);
   assert.match(dot.className, /collision-visible/);
   assert.match(dot.className, /label-left/);
-  assert.equal(dot.href, 'https://indexmod.press/edge');
+  assert.equal(dot.href, 'https://indexmod.press/edge#from-map');
+  assert.equal(c.run('globalThis.edge.get().link'), 'https://indexmod.press/edge');
+  const events = [];
+  c.context.window.gtag = (...args) => events.push(args);
+  dot.events.click({isTrusted:false, defaultPrevented:false});
+  assert.equal(events.length, 0);
+  dot.events.click({isTrusted:true, defaultPrevented:false});
+  assert.equal(events.length, 1);
+  assert.equal(events[0][1], 'map_article_opened');
+  assert.equal(events[0][2].article_url, 'https://indexmod.press/edge');
   c.flushTimers();
   assert.equal(dot.style.color, '#000');
   assert.doesNotMatch(dot.className, /collision-visible|collision-flash/);

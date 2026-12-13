@@ -608,13 +608,13 @@ async function addArticle(articleURL,insertionPosition){
       node.setStatus("error");
       analysisStatus.textContent=error.message;
     });
-    titleRequest.then(meta=>{
+    Promise.all([initialSave, titleRequest]).then(([,meta])=>{
       if(meta?.title && nodes.includes(node)){
         node.setTitle(meta.title);
         save().catch(error=>{analysisStatus.textContent=error.message;});
       }
-      trackArticle(node);
-    });
+      if(nodes.includes(node)) trackArticle(node);
+    }).catch(()=>{});
     await initialSave;
   }catch(error){
     analysisStatus.textContent=error.message;
@@ -645,7 +645,9 @@ function createNode(d){
   const dot = document.createElement("a");
   dot.className = "dot";
   dot.style.color = "#000";
-  dot.href = d.link;
+  const readingUrl = new URL(d.link);
+  readingUrl.hash = "from-map";
+  dot.href = readingUrl.href;
   dot.target = "_blank";
   dot.rel = "noopener noreferrer";
   dot.title = d.title || d.link;
@@ -660,10 +662,6 @@ function createNode(d){
     dot.setAttribute("aria-label",rank ? rank+". "+title : title);
   }
   updateLinkLabel();
-  dot.addEventListener("click",()=>trackMapEvent("map_article_opened",{
-    article_url:d.link,
-    article_title:d.title
-  }));
   el.appendChild(dot);
 
   const position = normalizedPosition(d);
@@ -828,7 +826,15 @@ function createNode(d){
     if(suppressClick){
       e.preventDefault();
       suppressClick = false;
+      return;
     }
+    if (!e.isTrusted || e.defaultPrevented) return;
+    trackMapEvent("map_article_opened",{
+      article_url:d.link,
+      article_title:d.title,
+      map_slot:nodes.findIndex(node=>node.el===el)+1,
+      active_points:nodes.length
+    });
   });
 
   applyMotionProfile(!hasInitialVelocity);
