@@ -936,7 +936,7 @@ function resolveCircleCollision(first,second){
 let lastFrame = performance.now();
 
 function physicsFrame(now){
-  const seconds = Math.min(Math.max((now-lastFrame)/1000,0),0.035);
+  const seconds = Math.min(Math.max((now-lastFrame)/1000,0),0.035)*0.45;
   lastFrame = now;
   for(const node of nodes) node.step(seconds);
   for(let first=0;first<nodes.length;first++){

@@ -102,7 +102,7 @@ test('flat circles move smoothly, collide elastically and bounce from the viewpo
   const initial = c.run('nodes.map(node => ({ x:node.body.x, y:node.body.y, color:node.el.children[0].style.color, label:node.el.children[0].dataset.label }))');
   assert.equal(initial[0].color, '#000');
   assert.equal(initial[0].label, 'A');
-  for (let time = 0; time <= 800; time += 16) c.frame(time);
+  for (let time = 0; time <= 1850; time += 16) c.frame(time);
   const final = c.run('nodes.map(node => ({ x:node.body.x, y:node.body.y, vx:node.body.vx, vy:node.body.vy, radius:node.body.radius, color:node.el.children[0].style.color, labelVisible:node.el.className.includes("collision-visible") }))');
 
   assert.ok(final[0].x !== initial[0].x, 'circles should move between frames');
@@ -118,7 +118,7 @@ test('flat circles move smoothly, collide elastically and bounce from the viewpo
 
   c.run(`globalThis.edge = createNode({id:'edge', title:'Edge', link:'https://indexmod.press/edge', status:'ready', nx:.5, ny:.2, vx:400, vy:0});
     nodes.push(globalThis.edge); ws.appendChild(globalThis.edge.el);`);
-  for (let time = 816; time <= 2400; time += 16) c.frame(time);
+  for (let time = 1856; time <= 5590; time += 16) c.frame(time);
   assert.ok(c.run('globalThis.edge.body.x') <= 980.1);
   assert.ok(c.run('globalThis.edge.body.vx') < 0, 'circle should reverse velocity at the right edge');
   const dot = c.run('globalThis.edge.el.children[0]');
@@ -268,4 +268,12 @@ test('the nine newest circles are ranked on load and renumbered when a link is a
   await c.run("addArticle('https://indexmod.press/old-9',{nx:.5,ny:.5})");
   assert.equal(c.run('nodes[9].get().link'), 'https://indexmod.press/new-article');
   assert.equal(ranks(), ',9,8,7,6,5,4,3,2,1');
+});
+
+test('free movement covers less than half the distance at the same stored velocity', () => {
+  const c = client(1000);
+  c.run(`nodes.push(createNode({id:'slow',link:'https://indexmod.press/slow',nx:.25,ny:.5,vx:100,vy:0}));`);
+  for (let time = 0; time <= 1000; time += 10) c.frame(time);
+  assert.ok(Math.abs(c.run('nodes[0].body.x') - 295) < 0.01);
+  assert.equal(c.run('nodes[0].body.vx'), 100, 'preserve the underlying physics velocity');
 });
