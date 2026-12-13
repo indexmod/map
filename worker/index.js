@@ -507,9 +507,29 @@ function motionSize(d,analysis){
   return motionBounds.unknownSizeMin + linkHash%range;
 }
 
-function motionSpeed(d,analysis){
+function sizeRatioForMotion(dotSize){
+  return clamp((dotSize-motionBounds.minSize)/(motionBounds.maxSize-motionBounds.minSize),0,1);
+}
+
+function motionSpeed(d,analysis,dotSize=motionSize(d,analysis)){
   const freshness = articleFreshnessRatio(articleUpdated(d,analysis));
-  return motionBounds.minSpeed + freshness*(motionBounds.maxSpeed-motionBounds.minSpeed);
+  const freshnessSpeed = motionBounds.minSpeed + freshness*(motionBounds.maxSpeed-motionBounds.minSpeed);
+  return freshnessSpeed*(1.16-0.69*sizeRatioForMotion(dotSize));
+}
+
+function gravityProfile(dotSize){
+  const size = sizeRatioForMotion(dotSize);
+  const t = clamp((size-0.16)/0.58,0,1);
+  const float = t*t*(3-2*t);
+  // Stylized inverse sizing: small dots have more mass and more rebound.
+  return {
+    gravity:88-86*float,
+    buoyancy:0.6*float,
+    damping:0.12+0.9*float,
+    restitution:0.83-0.29*float,
+    inverseMass:1/(2.1-1.25*size),
+    float
+  };
 }
 
 const collisionColors = ["#ef4444","#2563eb","#f59e0b","#10b981","#8b5cf6","#ec4899"];
@@ -702,6 +722,10 @@ function createNode(d){
     body.vy = Math.sin(angle)*speed;
   }
 
+  let profile = null;
+  let flightTime = position.x*8;
+  const hoverAnchor = position.y;
+
   let drag = false;
   let dragMoved = false;
   let offsetX = 0;
@@ -722,7 +746,8 @@ function createNode(d){
     const dotSize = motionSize(d,analysis);
     body.radius = dotSize/2;
     dot.style.setProperty("--dot-size",dotSize+"px");
-    if(adjustVelocity) setVelocityMagnitude(motionSpeed(d,analysis));
+    profile = gravityProfile(dotSize);
+    if(adjustVelocity) setVelocityMagnitude(motionSpeed(d,analysis,dotSize));
   }
 
   function keepInside(reportImpact){
@@ -739,14 +764,23 @@ function createNode(d){
     if(body.y>=maxY && body.vy>0) vertical = "bottom";
     body.x = clamp(body.x,minX,maxX);
     body.y = clamp(body.y,minY,maxY);
-    if(horizontal) body.vx = -body.vx;
-    if(vertical) body.vy = -body.vy;
+    const xForce = horizontal ? Math.abs(body.vx) : 0;
+    const yForce = vertical ? Math.abs(body.vy) : 0;
+    if(horizontal) body.vx *= -profile.restitution;
+    if(vertical){
+      if(vertical==="bottom" && yForce<12 && profile.float<0.7){
+        // Resting contact, not a series of tiny impacts every frame.
+        body.vy = 0;
+        vertical = null;
+      }else{
+        body.vy *= -profile.restitution;
+      }
+    }
 
     if(reportImpact && (horizontal || vertical)){
-      const xForce = horizontal ? Math.abs(body.vx) : 0;
-      const yForce = vertical ? Math.abs(body.vy) : 0;
-      const edge = xForce>=yForce ? horizontal : vertical;
-      const force = Math.max(xForce,yForce);
+      const verticalForce = vertical ? yForce : 0;
+      const edge = horizontal && xForce>=verticalForce ? horizontal : vertical;
+      const force = Math.max(xForce,verticalForce);
       showImpact(nextCollisionColor(),force);
       playImpactNote(edgeNotes[edge],force);
     }
@@ -796,7 +830,20 @@ function createNode(d){
   }
 
   function step(seconds){
-    if(drag) return;
+    if(drag || seconds<=0) return;
+    flightTime += seconds;
+    const hoverY = innerHeight*(0.26+0.38*hoverAnchor+0.04*Math.sin(flightTime*0.72));
+    const acceleration = profile.gravity+(hoverY-body.y)*profile.buoyancy;
+    const floor = innerHeight-Math.min(body.radius+2,innerHeight/2);
+    const grounded = body.y>=floor-0.02 && body.vy>=0 && body.vy<12 && acceleration>=0 && profile.float<0.7;
+    if(grounded){
+      body.y = floor;
+      body.vy = 0;
+      body.vx *= Math.exp(-1.9*seconds);
+      if(Math.abs(body.vx)<1) body.vx = 0;
+    }else{
+      body.vy = (body.vy+acceleration*seconds)*Math.exp(-profile.damping*seconds);
+    }
     body.x += body.vx*seconds;
     body.y += body.vy*seconds;
     keepInside(true);
@@ -866,6 +913,8 @@ function createNode(d){
     el,
     position,
     body,
+    inverseMass:()=>drag ? 0 : profile.inverseMass,
+    elasticity:()=>profile.restitution,
     step,
     showImpact,
     setTitle:value=>{d.title=value;dot.title=value;dot.dataset.label=value;updateLinkLabel();},
@@ -896,35 +945,41 @@ function cursorPosition(){
 function resolveCircleCollision(first,second){
   const a = first.body;
   const b = second.body;
-  let dx = b.x-a.x;
-  let dy = b.y-a.y;
-  let distance = Math.hypot(dx,dy);
+  const dx = b.x-a.x;
+  const dy = b.y-a.y;
+  const distance = Math.hypot(dx,dy);
   const minimum = a.radius+b.radius;
   if(distance>=minimum) return;
 
+  let nx = distance ? dx/distance : 0;
+  let ny = distance ? dy/distance : 0;
   if(!distance){
     const angle = (first.id.length+second.id.length)%360*Math.PI/180;
-    dx = Math.cos(angle);
-    dy = Math.sin(angle);
-    distance = 1;
+    nx = Math.cos(angle);
+    ny = Math.sin(angle);
   }
 
-  const nx = dx/distance;
-  const ny = dy/distance;
-  const correction = (minimum-distance+0.1)/2;
-  a.x -= nx*correction;
-  a.y -= ny*correction;
-  b.x += nx*correction;
-  b.y += ny*correction;
+  const inverseA = first.inverseMass();
+  const inverseB = second.inverseMass();
+  const inverseTotal = inverseA+inverseB;
+  if(!inverseTotal) return;
+  const correction = (minimum-distance+0.1)/inverseTotal;
+  a.x -= nx*correction*inverseA;
+  a.y -= ny*correction*inverseA;
+  b.x += nx*correction*inverseB;
+  b.y += ny*correction*inverseB;
 
   const relativeVelocity = (b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
   if(relativeVelocity<0){
-    a.vx += relativeVelocity*nx;
-    a.vy += relativeVelocity*ny;
-    b.vx -= relativeVelocity*nx;
-    b.vy -= relativeVelocity*ny;
-    const color = nextCollisionColor();
+    const elasticity = (first.elasticity()+second.elasticity())/2;
+    const impulse = -(1+elasticity)*relativeVelocity/inverseTotal;
+    a.vx -= impulse*nx*inverseA;
+    a.vy -= impulse*ny*inverseA;
+    b.vx += impulse*nx*inverseB;
+    b.vy += impulse*ny*inverseB;
     const force = -relativeVelocity;
+    if(force<8) return;
+    const color = nextCollisionColor();
     first.showImpact(color,force);
     second.showImpact(color,force);
     const meanSize = a.radius+b.radius;

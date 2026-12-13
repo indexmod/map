@@ -91,7 +91,7 @@ function client(width, AudioContext) {
   };
 }
 
-test('flat circles move smoothly, collide elastically and bounce from the viewport edge', () => {
+test('flat circles move smoothly, scatter on impact and bounce from the viewport edge', () => {
   const c = client(1000);
   c.run(`
     nodes.push(createNode({id:'a', title:'A', link:'https://indexmod.press/a', status:'ready', nx:.45, ny:.5, vx:100, vy:0}));
@@ -224,7 +224,7 @@ test('circle size follows article age and speed follows update freshness', () =>
   })`);
   assert.ok(metrics.oldSize > metrics.newSize, 'older articles should have larger circles');
   assert.ok(metrics.freshSpeed > metrics.unupdatedSpeed, 'recently updated articles should move faster');
-  assert.equal(Math.round(metrics.unupdatedSpeed), 18, 'articles without an update should use the minimum speed');
+  assert.ok(metrics.unupdatedSpeed < 22, 'articles without an update should stay near the low end of the speed range');
   const firstSize = c.run('motionSize({link:"https://indexmod.press/a"})');
   const secondSize = c.run('motionSize({link:"https://indexmod.press/b"})');
   assert.ok(firstSize >= 40 && firstSize <= 68 && secondSize >= 40 && secondSize <= 68);
@@ -276,4 +276,61 @@ test('free movement covers less than half the distance at the same stored veloci
   for (let time = 0; time <= 1000; time += 10) c.frame(time);
   assert.ok(Math.abs(c.run('nodes[0].body.x') - 295) < 0.01);
   assert.equal(c.run('nodes[0].body.vx'), 100, 'preserve the underlying physics velocity');
+});
+
+test('large dots lift and drift slowly; small dots rebound and settle without repeated sounds', () => {
+  const c = client(1000);
+  c.run(`
+    globalThis.large = createNode({id:'large',link:'https://indexmod.press/large',created:'2000-01-01',updated:'2026-12-01',nx:.25,ny:.70});
+    globalThis.small = createNode({id:'small',link:'https://indexmod.press/small',created:new Date().toISOString(),updated:'2026-12-01',nx:.75,ny:.70});
+    nodes.push(large,small);
+  `);
+  assert.ok(c.run('Math.hypot(large.body.vx,large.body.vy) < Math.hypot(small.body.vx,small.body.vy)*.55'));
+  assert.ok(c.run('small.inverseMass()<large.inverseMass() && small.elasticity()>large.elasticity()'));
+  c.run(`
+    Object.assign(large.body,{vx:0,vy:0});
+    Object.assign(small.body,{vx:0,vy:0});
+    globalThis.floor = innerHeight-small.body.radius-2;
+    globalThis.hits = 0;
+    const originalImpact = playImpactNote;
+    playImpactNote = (note,force)=>{ hits++; originalImpact(note,force); };
+  `);
+  const heights = [];
+  let previousVelocity = 0;
+  let previousY = c.run('small.body.y');
+  for(let time=0;time<=55000;time+=16){
+    c.frame(time);
+    const y = c.run('small.body.y');
+    const vy = c.run('small.body.vy');
+    if(previousVelocity<0 && vy>=0) heights.push(c.run('floor')-previousY);
+    previousVelocity = vy;
+    previousY = y;
+  }
+  assert.ok(heights.length >= 2 && heights[0]>50 && heights[1]<heights[0]);
+  assert.ok(c.run('large.body.y < innerHeight*.7 && large.body.y > innerHeight*.2'));
+  const resting = c.run('({ y:small.body.y, floor, vy:small.body.vy })');
+  assert.ok(resting.y===resting.floor && resting.vy===0, JSON.stringify({resting,heights}));
+  const hits = c.run('hits');
+  assert.ok(hits>=2);
+  for(let time=55008;time<=60000;time+=16) c.frame(time);
+  assert.equal(c.run('hits'),hits,'a settled ball does not trigger a repeating floor note');
+});
+
+test('gravity does not move a held dot and release keeps the link and motion', () => {
+  const c = client(390);
+  c.run(`
+    globalThis.held = createNode({id:'held',link:'https://indexmod.press/held',nx:.4,ny:.4});
+    nodes.push(held);
+    globalThis.hit = held.el.children[0];
+    hit.events.pointerdown({button:0,clientX:held.body.x,clientY:held.body.y,pointerId:1,preventDefault(){}});
+  `);
+  c.frame(0);
+  const position = c.run('held.body.y');
+  for(let time=16;time<=2500;time+=16) c.frame(time);
+  assert.equal(c.run('held.body.y'),position);
+  assert.equal(c.run('held.inverseMass()'),0);
+  c.run('hit.events.pointerup({pointerId:1})');
+  for(let time=2512;time<=3500;time+=16) c.frame(time);
+  assert.notEqual(c.run('held.body.y'),position);
+  assert.equal(c.run('hit.href'),'https://indexmod.press/held#from-map');
 });
